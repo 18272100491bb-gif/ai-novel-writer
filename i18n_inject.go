@@ -12,14 +12,17 @@ import (
 
 // buildOutlineConstraintsForLang returns the "全书章节脉络" reverse-constraint block
 // in the requested language.
+// Past chapters are condensed into single-line established facts (preferring actual
+// summaries over potentially stale outlines) to avoid bloating the prompt.
 func buildOutlineConstraintsForLang(state *Progress, idx int, lang string) string {
 	var past, future strings.Builder
 	for i := 0; i < idx && i < len(state.Chapters); i++ {
 		ch := state.Chapters[i]
-		if strings.TrimSpace(ch.Outline) == "" {
+		fact := compactChapterFact(ch.Summary, ch.Outline, 80)
+		if fact == "" {
 			continue
 		}
-		past.WriteString(formatChapterLine(ch.Num, ch.Title, ch.Outline, lang))
+		past.WriteString(formatChapterLine(ch.Num, ch.Title, fact, lang))
 	}
 	end := idx + 1 + futureOutlineWindow
 	if end > len(state.Chapters) {
@@ -59,6 +62,25 @@ func buildOutlineConstraintsForLang(state *Progress, idx int, lang string) strin
 	}
 	sb.WriteString("\n")
 	return sb.String()
+}
+
+func compactChapterFact(summary, outline string, maxRunes int) string {
+	src := strings.TrimSpace(summary)
+	if src == "" {
+		src = strings.TrimSpace(outline)
+	}
+	if src == "" {
+		return ""
+	}
+	// 去掉换行，只保留紧凑的既成事实锚点，降低旧大纲对正文的注意力稀释与漂移
+	src = strings.ReplaceAll(src, "\r\n", " ")
+	src = strings.ReplaceAll(src, "\n", " ")
+	src = strings.Join(strings.Fields(src), " ")
+	runes := []rune(src)
+	if len(runes) <= maxRunes {
+		return src
+	}
+	return string(runes[:maxRunes]) + "…"
 }
 
 func formatChapterLine(num int, title, outline, lang string) string {
@@ -149,6 +171,9 @@ func buildCharacterContextForLang(settings *ProjectSettings, chapterOutline, lan
 				write("Background", c.Background)
 				write("Motivation", c.Motivation)
 				write("Abilities", c.Abilities)
+				write("Voice sample", c.VoiceSample)
+				write("Forbidden tone", c.SpeechForbidden)
+				write("Info gap / tension", c.InfoGap)
 				write("Notes", c.Notes)
 			} else {
 				write("外貌", c.Appearance)
@@ -156,6 +181,9 @@ func buildCharacterContextForLang(settings *ProjectSettings, chapterOutline, lan
 				write("背景", c.Background)
 				write("动机", c.Motivation)
 				write("能力", c.Abilities)
+				write("台词声纹示例", c.VoiceSample)
+				write("禁忌口吻", c.SpeechForbidden)
+				write("当前信息差/关系张力", c.InfoGap)
 				write("备注", c.Notes)
 			}
 			sb.WriteString("\n")
@@ -274,12 +302,7 @@ func buildColdMemoryBlock(state *Progress, idx int) string {
 		return ""
 	}
 
-	// 检索时机：每5章强制搜一次
-	if idx > 0 && idx%5 != 0 {
-		return ""
-	}
-
-	// 构建查询：用当前章节的标题+大纲+摘要作为搜索query
+	// 检索时机：每章按需召回少量最相关的冷记忆（top 8），避免前4章失忆
 	query := ""
 	var currentChNum int
 	if idx >= 0 && idx < len(state.Chapters) {
@@ -303,7 +326,7 @@ func buildColdMemoryBlock(state *Progress, idx int) string {
 		exclude = append(exclude, state.Chapters[idx].Num)
 	}
 
-		result := Mem0Search(state.ProjectDir, query, 15, exclude, getMem0EntityWeights(), currentChNum)
+	result := Mem0Search(state.ProjectDir, query, 8, exclude, getMem0EntityWeights(), currentChNum)
 	if result == "" {
 		return ""
 	}

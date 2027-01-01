@@ -213,6 +213,10 @@ func startWebServer(apiCfg *APIConfig, apiCfgPath string, cfg *Config, state *Pr
 	mux.HandleFunc("GET /api/persona", h.GetPersona)
 	mux.HandleFunc("PUT /api/persona", h.PutPersona)
 
+	// 黄金样章配置（可选的文风 Few-Shot 锚点）
+	mux.HandleFunc("GET /api/style-sample", h.GetStyleSample)
+	mux.HandleFunc("PUT /api/style-sample", h.PutStyleSample)
+
 	mux.HandleFunc("GET /api/events", h.SSEHandler)
 
 	// 登录页（内嵌HTML，不依赖前端打包）

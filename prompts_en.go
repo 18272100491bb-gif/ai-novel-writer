@@ -32,9 +32,10 @@ Rules:
 3. Each chapter outline must cover, in order: opening scene/location; core conflict or goal; key turning point; characters appearing (with roles); chapter ending or hook.
 4. Prefer [Registered characters]. Add unlisted characters only when necessary; mark their debut with "first appearance" plus a one-line role/relationship, and never in an earlier chapter.
 5. One-time events such as first meetings and identity reveals must happen in exactly one chapter — never repeat them.
-6. core_prompt should bundle the directives that guide the whole novel, including writing style and narrative POV, and must require a consistent POV throughout.
-7. If [Story type], [Writing style], [Narrative POV], or [Synopsis] were provided by the user and are non-empty, echo those values verbatim in the JSON — do not rewrite or expand them.
-8. Output strict JSON only. No extra prose.`,
+6. Build real arc tension: avoid effortless wins every chapter; schedule setbacks, misjudgments, tangible costs, or belief shifts, while allowing breathing-room setup chapters rather than forcing mechanical climaxes.
+7. core_prompt should bundle the directives that guide the whole novel, including writing style and narrative POV, and must require a consistent POV throughout.
+8. If [Story type], [Writing style], [Narrative POV], or [Synopsis] were provided by the user and are non-empty, echo those values verbatim in the JSON — do not rewrite or expand them.
+9. Output strict JSON only. No extra prose.`,
 
 	ChapterWriting: `Write the prose for chapter {{.ChapterNum}} of the novel "{{.Title}}".
 
@@ -51,7 +52,7 @@ Exceeding limits is unacceptable; cover only this chapter's outline — compress
 [Constraint] Story-so-far (do not contradict established facts)
 {{.HistorySummary}}
 
-[Constraint] Active foreshadowing (must advance or resolve, never forget)
+{{.PreviousEnding}}[Constraint] Active foreshadowing (must advance or resolve, never forget)
 {{.Foreshadows}}
 
 [Constraint] Project writing guidance
@@ -69,16 +70,18 @@ Exceeding limits is unacceptable; cover only this chapter's outline — compress
 {{.WorldviewContext}}
 
 Writing rules:
+0. Before drafting, lock in this chapter's silent scene card (do not output it): (a) POV goal vs hidden obstacle/misjudgment; (b) the irreversible value shift from start to end; (c) subtext / info gap in the core conversation; (d) pacing lens (zoom in on the pivotal scene, summarize transitions briefly).
 1. Strictly continue from the character states, timeline, and established facts in the story-so-far. Do not contradict them.
 2. Stay inside this chapter's outline. Do not borrow material from later chapters.
 3. Do NOT preemptively introduce characters, first meetings, identity reveals, or other one-time events that the outline assigns to later chapters — and do not hint at or spoil them.
 4. One-time events already played out (first meetings, identity reveals, relationships established) must be treated as established facts and never re-enacted in this chapter.
-5. Do not re-summarise the story-so-far. Open straight into this chapter's scene. If a previous-chapter ending is provided, your opening must seamlessly continue its setting, time, and mood without re-establishing what's already there.
-6. Each character's dialogue must match their established voice; do not let everyone sound alike.
-7. Drive the plot with concrete action, sensory detail, and dialogue. Avoid abstract, summarising narration.
-8. Close on a natural cliffhanger or emotional hook. Do not write meta lines like "to be continued".
-9. Keep the narrative POV strictly consistent: follow [Core directive · Narrative POV] throughout; do not switch person or viewpoint subject unless the POV spec explicitly allows alternation.
-10. Output ONLY the chapter prose — no chapter title, chapter number, outline recap, author notes, dividers, or meta lines such as "Chapter X", "(Chapter X text)", "End of chapter", "To be continued", "Here is the revised chapter", "Below is the full text". Do not add any preamble before the prose or any summary after it.`,
+5. Do not re-summarise the story-so-far. Open straight into this chapter's scene. If a previous-chapter ending is provided, your opening must seamlessly continue its setting, time, voice, and mood without re-establishing what's already there.
+6. Each character's dialogue must pass a blind-name test; if voice sample, forbidden tone, or info-gap tension are provided, follow them strictly.
+7. Avoid effortless wins: include friction, misjudgment, or real cost — never make supporting characters dumb just to help the protagonist.
+8. Drive the plot with concrete action, sensory detail, and dialogue. Avoid abstract, summarising narration and emotion labels.
+9. Close on a natural cliffhanger or emotional hook. Do not write meta lines like "to be continued".
+10. Keep the narrative POV strictly consistent: follow [Core directive · Narrative POV] throughout; do not switch person or viewpoint subject unless the POV spec explicitly allows alternation.
+11. Output ONLY the chapter prose — no chapter title, chapter number, outline recap, author notes, dividers, or meta lines such as "Chapter X", "(Chapter X text)", "End of chapter", "To be continued", "Here is the revised chapter", "Below is the full text". Do not add any preamble before the prose or any summary after it.`,
 
 	ChapterRevision: `You are the author of this novel. Revise chapter {{.ChapterNum}} "{{.ChapterTitle}}" according to the feedback below.
 
@@ -167,7 +170,11 @@ Check if rhetorical devices match the scene's emotional tone and narrative rhyth
 8.4 Character-specific rhetoric matches their identity and education
 8.5 Rhetoric serves narrative purpose (not just "writing beautifully" without advancing plot or atmosphere)
 
-Note: Rhetorical taste is subjective. When unsure, always PASS.
+=== Dimension 4: Fiction Craft & Anti-Homogeneity (Gate 9) ===
+Evaluate real reader engagement (flag clear flaws with concrete paragraph references):
+9.1 Cost & friction: does the protagonist succeed too easily, or are opponents/allies dumbed down into plot tools?
+9.2 Blind-name dialogue voice: strip speaker names from 2 key exchanges — do all characters share one generic voice?
+9.3 Irreversible value shift: if the 2 longest reflection/description paragraphs were cut, would plot or relationships lose nothing?
 
 Return ONLY valid JSON:
 {
@@ -176,10 +183,11 @@ Return ONLY valid JSON:
   "gates": [
     {"gate": "fact_check", "passed": true, "issues": []},
     {"gate": "gate7", "passed": true, "issues": []},
-    {"gate": "gate8", "passed": true, "issues": []}
+    {"gate": "gate8", "passed": true, "issues": []},
+    {"gate": "fiction_craft", "passed": true, "issues": []}
   ]
 }
-result is PASS only when all three dimensions PASS. Any dimension FAIL makes result FAIL. Report issues per dimension.`,
+result is PASS only when all four dimensions PASS. Any dimension FAIL makes result FAIL. Report issues per dimension.`,
 
 	OutlineRevision: `You are a novel planning editor. The user has feedback on the current outline. Please revise
 

@@ -175,6 +175,12 @@ func GenerateChapterAction(ctx context.Context, apiCfg *APIConfig, cfg *Config, 
 	acceptanceResult := generateChapterFactCheckWithRetryLog(ctx, apiCfg, cfg, state, i, content, historySummary, logger)
 
 	gateReports, overallFailed := parseAcceptanceResult(acceptanceResult)
+	// 0-token 词频与句式预筛（Gate 1-3）：精确报出高频 AI 套语与连续同开头段落
+	deslopReport := scanDeslopIssues(content, cfg.Language)
+	gateReports = append(gateReports, deslopReport)
+	if !deslopReport.Passed {
+		overallFailed = true
+	}
 	ch.GateReports = gateReports
 
 	if overallFailed {
@@ -184,7 +190,11 @@ func GenerateChapterAction(ctx context.Context, apiCfg *APIConfig, cfg *Config, 
 		}
 		if len(allIssues) > 0 {
 			logger.InfoKey("log.acceptance_issues", allIssues)
-			feedback := "以下是对本章的验收问题，请一次性修正：\n" + strings.Join(allIssues, "\n")
+			feedback := "以下是对本章的验收问题，请一次性修正（不要改变本章大纲情节走向，也不要引入新的AI套语如“眼中闪过一丝/不禁/微微一笑/瞳孔微缩”）：\n"
+			if strings.TrimSpace(ch.Outline) != "" {
+				feedback += "【本章大纲边界】" + ch.Outline + "\n\n"
+			}
+			feedback += strings.Join(allIssues, "\n")
 			revisedContent, reviseErr := reviseChapterContentStream(ctx, apiCfg, cfg, state, i, feedback, settings, logger)
 			if reviseErr == nil && revisedContent != "" {
 				ch.Content = revisedContent
@@ -505,6 +515,8 @@ func generateChapterContentStream(ctx context.Context, apiCfg *APIConfig, cfg *C
 	worldviewContext := buildWorldviewContextForLang(settings, ch.Outline, lang)
 	outlineConstraints := buildOutlineConstraintsForLang(state, idx, lang)
 	memoryContext := buildMemoryForLang(state, idx, lang)
+	previousEnding := buildPreviousChapterTailForLang(state, idx, lang)
+	styleSampleBlock := loadStyleSampleBlock(lang)
 
 	minLen, maxLen := calcChapterLengthRange(snapshot.TargetWordsPerChapter)
 	targetWords := snapshot.TargetWordsPerChapter
@@ -516,14 +528,15 @@ func generateChapterContentStream(ctx context.Context, apiCfg *APIConfig, cfg *C
 	}
 
 	userPrompt := RenderPrompt(cfg.Prompts.ChapterWriting, map[string]string{
-			"Title":              preferUserValue(cfg.Story.Title, state.Title),
-			"ChapterNum":         fmt.Sprintf("%d", ch.Num),
-			"CorePrompt":         state.CorePrompt,
-			"StorySynopsis":      synopsis,
-			"HistorySummary":     historySummary,
-			"ChapterTitle":       ch.Title,
-			"ChapterOutline":     ch.Outline,
-			"WritingPOV":         cfg.Story.WritingPOV,
+		"Title":              preferUserValue(cfg.Story.Title, state.Title),
+		"ChapterNum":         fmt.Sprintf("%d", ch.Num),
+		"CorePrompt":         state.CorePrompt,
+		"StorySynopsis":      synopsis,
+		"HistorySummary":     historySummary,
+		"PreviousEnding":     previousEnding,
+		"ChapterTitle":       ch.Title,
+		"ChapterOutline":     ch.Outline,
+		"WritingPOV":         cfg.Story.WritingPOV,
 		"CharacterContext":   characterContext,
 		"WorldviewContext":   worldviewContext,
 		"TargetWords":        fmt.Sprintf("%d", targetWords),
@@ -534,10 +547,14 @@ func generateChapterContentStream(ctx context.Context, apiCfg *APIConfig, cfg *C
 		"OutlineConstraints": outlineConstraints,
 	})
 	userPrompt = finalizeChapterWritingPrompt(cfg.Prompts.ChapterWriting, userPrompt, minLen, maxLen, targetWords, lang)
+	userPrompt = appendIfMissingPlaceholder(cfg.Prompts.ChapterWriting, userPrompt, "{{.PreviousEnding}}", previousEnding)
 	userPrompt = appendIfMissingPlaceholder(cfg.Prompts.ChapterWriting, userPrompt, "{{.OutlineConstraints}}", outlineConstraints)
 	userPrompt = appendIfMissingPlaceholder(cfg.Prompts.ChapterWriting, userPrompt, "{{.Foreshadows}}", foreshadowContext)
 	userPrompt = appendIfMissingPlaceholder(cfg.Prompts.ChapterWriting, userPrompt, "{{.Memory}}", memoryContext)
 	userPrompt = appendIfMissingPlaceholder(cfg.Prompts.ChapterWriting, userPrompt, "{{.WritingPOV}}", formatWritingPOVBlock(cfg.Story.WritingPOV, lang))
+	if styleSampleBlock != "" {
+		userPrompt += "\n\n" + styleSampleBlock
+	}
 	if block := formatExtraWritingConstraintsBlock(extraWritingConstraints, lang); block != "" {
 		userPrompt += "\n\n" + block
 	}
@@ -720,6 +737,9 @@ func reviseChapterContentStream(ctx context.Context, apiCfg *APIConfig, cfg *Con
 		"UserFeedback":     userFeedback,
 	})
 	userPrompt = appendIfMissingPlaceholder(cfg.Prompts.ChapterRevision, userPrompt, "{{.WritingPOV}}", formatWritingPOVBlock(cfg.Story.WritingPOV, lang))
+	if styleSampleBlock := loadStyleSampleBlock(lang); styleSampleBlock != "" {
+		userPrompt += "\n\n" + styleSampleBlock
+	}
 
 	// 写作人格永远第一，CorePrompt 只是附加项目指导
 	systemPrompt := loadPersonaPrompt(lang)
@@ -804,7 +824,7 @@ func reviseSubsequentOutlines(ctx context.Context, apiCfg *APIConfig, cfg *Confi
 }
 
 // futureOutlineWindow 注入后续章节大纲的窗口大小（章数）
-const futureOutlineWindow = 10
+const futureOutlineWindow = 5
 
 // buildOutlineConstraints — Chinese default; for English projects use the *ForLang variant.
 func buildOutlineConstraints(state *Progress, idx int) string {
@@ -1198,6 +1218,34 @@ func loadPersonaPrompt(lang string) string {
 		return string(data)
 	}
 	return SystemPromptFor(lang, "author_default")
+}
+
+// loadStyleSampleBlock 读取可选的黄金样章 style_sample.txt（最多 1500 字），
+// 作为正样本语感锚点注入写作/修订 prompt，避免仅靠负向禁词表去 AI 味。
+func loadStyleSampleBlock(lang string) string {
+	personaDirMu.RLock()
+	dir := personaDir
+	personaDirMu.RUnlock()
+	samplePath := "style_sample.txt"
+	if dir != "" {
+		samplePath = filepath.Join(dir, "style_sample.txt")
+	}
+	data, err := os.ReadFile(samplePath)
+	if err != nil {
+		return ""
+	}
+	sample := strings.TrimSpace(string(data))
+	if sample == "" {
+		return ""
+	}
+	runes := []rune(sample)
+	if len(runes) > 1500 {
+		sample = string(runes[:1500])
+	}
+	if NormalizeLanguage(lang) == LangEN {
+		return "[Golden style sample (match its sentence rhythm, restraint, dialogue density, and voice — NEVER copy plot events or phrases)]\n" + sample
+	}
+	return "【黄金样章（文风锚点——只对齐句子长短、克制感、对话密度和语感，严禁照搬剧情或词句）】\n" + sample
 }
 
 // parseMemoryUpdateResult parses the AI response for memory update.
