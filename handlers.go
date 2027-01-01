@@ -86,6 +86,9 @@ func (h *Handlers) projectDir() string {
 
 // switchProject loads all project-specific data for the given project name.
 func (h *Handlers) switchProject(name string) error {
+	if !isValidProjectName(name) {
+		return fmt.Errorf("无效的项目名称: %s", name)
+	}
 	h.projectMu.Lock()
 	defer h.projectMu.Unlock()
 
@@ -880,7 +883,8 @@ func (h *Handlers) PostChapterConfirm(w http.ResponseWriter, r *http.Request) {
 		defer h.endTask()
 		h.logger.TaskStart("chapter_confirm")
 
-		err := ConfirmChapterActionAsync(r.Context(), h.apiCfg, h.cfg, h.state, h.progressPath, h.settings, h.logger)
+		ctx := h.taskCtx
+		err := ConfirmChapterActionAsync(ctx, h.apiCfg, h.cfg, h.state, h.progressPath, h.settings, h.logger)
 		if err != nil {
 			h.logger.ErrorKey("log.chapter_confirm_failed", err)
 			h.logger.TaskEnd("chapter_confirm", false)
@@ -888,8 +892,13 @@ func (h *Handlers) PostChapterConfirm(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
-		ch := h.state.Chapters[h.state.CurrentChapterIndex-1]
-		h.logger.SuccessKey("log.chapter_confirmed", ch.Num)
+		h.projectMu.RLock()
+		chNum := 0
+		if idx := h.state.CurrentChapterIndex - 1; idx >= 0 && idx < len(h.state.Chapters) {
+			chNum = h.state.Chapters[idx].Num
+		}
+		h.projectMu.RUnlock()
+		h.logger.SuccessKey("log.chapter_confirmed", chNum)
 		h.logger.TaskEnd("chapter_confirm", true)
 		h.broadcastProgress()
 	}()
@@ -3153,7 +3162,7 @@ func (h *Handlers) PostMem0Merge(w http.ResponseWriter, r *http.Request) {
 
 	result, err := Mem0Merge(dir)
 	if err != nil {
-		http.Error(w, fmt.Sprintf(`{"error":"%s"}`, err.Error()), http.StatusServiceUnavailable)
+		h.writeError(w, http.StatusServiceUnavailable, err.Error())
 		return
 	}
 
@@ -3202,7 +3211,7 @@ func (h *Handlers) PutPersona(w http.ResponseWriter, r *http.Request) {
 	personaPath := filepath.Join(h.progDir, "persona.txt")
 	os.MkdirAll(filepath.Dir(personaPath), 0755)
 	if err := os.WriteFile(personaPath, []byte(req.Persona), 0644); err != nil {
-		http.Error(w, fmt.Sprintf(`{"error":"%s"}`, err.Error()), http.StatusInternalServerError)
+		h.writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 

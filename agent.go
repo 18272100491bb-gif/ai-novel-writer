@@ -2095,7 +2095,7 @@ func getBuiltinTools() []Tool {
 				if err := json.Unmarshal(args, &params); err != nil || params.Query == "" {
 					return "", agentErr(ctx, "agent.search_keyword_required")
 				}
-				result := Mem0Search(ctx.ProgressPath, params.Query, 15, nil, mem0EntityWeights, 0)
+				result := Mem0Search(ctx.ProgressPath, params.Query, 15, nil, getMem0EntityWeights(), 0)
 				if ctx.Logger != nil {
 					ctx.Logger.Info(fmt.Sprintf("[search_memories] query=%q path=%q result_len=%d", params.Query, ctx.ProgressPath, len(result)))
 				}

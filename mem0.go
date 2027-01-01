@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -16,10 +17,14 @@ import (
 // Mem0Client — HTTP 客户端调用 Mem0 sidecar
 // ---------------------------------------------------------------------------
 
-var mem0Client *Mem0Client
+var (
+	mem0Client     *Mem0Client
+	mem0ClientOnce sync.Once
 
-// mem0EntityWeights 存放每20章计算的实体权重，供冷记忆检索使用
-var mem0EntityWeights map[string]float64
+	// mem0EntityWeights 存放每20章计算的实体权重，供冷记忆检索使用
+	mem0WeightsMu     sync.RWMutex
+	mem0EntityWeights map[string]float64
+)
 
 type Mem0Client struct {
 	baseURL string
@@ -27,15 +32,33 @@ type Mem0Client struct {
 }
 
 func initMem0() {
-	if mem0Client != nil {
-		return
+	mem0ClientOnce.Do(func() {
+		mem0Client = &Mem0Client{
+			baseURL: "http://127.0.0.1:49152",
+			client: &http.Client{
+				Timeout: 5 * time.Second,
+			},
+		}
+	})
+}
+
+func getMem0EntityWeights() map[string]float64 {
+	mem0WeightsMu.RLock()
+	defer mem0WeightsMu.RUnlock()
+	if len(mem0EntityWeights) == 0 {
+		return nil
 	}
-	mem0Client = &Mem0Client{
-		baseURL: "http://127.0.0.1:49152",
-		client: &http.Client{
-			Timeout: 5 * time.Second,
-		},
+	cp := make(map[string]float64, len(mem0EntityWeights))
+	for k, v := range mem0EntityWeights {
+		cp[k] = v
 	}
+	return cp
+}
+
+func setMem0EntityWeights(weights map[string]float64) {
+	mem0WeightsMu.Lock()
+	mem0EntityWeights = weights
+	mem0WeightsMu.Unlock()
 }
 
 // projectIDFromPath 从项目目录或 progressPath 提取项目 ID
@@ -223,8 +246,6 @@ func Mem0Search(progressPath string, query string, topK int, exclude []int, weig
 		buf.WriteString(supportingLine.String())
 	}
 
-	// 系统B人格prompt footer
-	buf.WriteString("\n（系统B：每个人的故事都值得被认真讲述。）\n")
 	return buf.String()
 }
 
@@ -286,7 +307,7 @@ func Mem0UpdateWeights(projectDir string) map[string]float64 {
 	}
 
 	// 存到全局，供后续搜索使用
-	mem0EntityWeights = weights
+	setMem0EntityWeights(weights)
 	return weights
 }
 

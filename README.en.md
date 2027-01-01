@@ -91,6 +91,10 @@ We introduced `/api/outline/parse`: full outline is extracted into five structur
 ```bash
 git clone <repo-url>
 cd show-me-the-story
+
+# Build frontend assets first (web.go embeds frontend/dist)
+cd frontend && npm install && npm run build && cd ..
+
 go build -o show-me-the-story .
 ./show-me-the-story
 ```

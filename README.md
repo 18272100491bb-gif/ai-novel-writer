@@ -93,6 +93,10 @@ AI 的文笔问题，根源往往不是"不会写"，而是"没有明确的风�
 ```bash
 git clone <repo-url>
 cd show-me-the-story
+
+# 先构建前端静态资源（web.go 会 embed frontend/dist）
+cd frontend && npm install && npm run build && cd ..
+
 go build -o show-me-the-story .
 ```
 
@@ -109,7 +113,7 @@ source .venv/bin/activate
 pip install fastembed
 
 # 启动侧车
-python3 mem0/mem0_server.py --dir ./data
+python3 mem0/mem0_server.py --data-dir ./data
 ```
 
 侧车默认监听 `127.0.0.1:49152`，仅本地访问。

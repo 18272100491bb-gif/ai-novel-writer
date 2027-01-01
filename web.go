@@ -2,7 +2,11 @@ package main
 
 import (
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"crypto/subtle"
 	"embed"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io/fs"
@@ -21,7 +25,29 @@ import (
 //go:embed frontend/dist
 var staticFiles embed.FS
 
+func isValidProjectName(name string) bool {
+	if name == "" || name == "." || name == ".." {
+		return false
+	}
+	if filepath.Base(name) != name {
+		return false
+	}
+	for _, c := range name {
+		if c == '/' || c == '\\' || c == ':' || c == '*' || c == '?' || c == '"' || c == '<' || c == '>' || c == '|' {
+			return false
+		}
+	}
+	return true
+}
+
+func authCookieValue(pwd string) string {
+	mac := hmac.New(sha256.New, []byte(pwd))
+	mac.Write([]byte("smts_auth_v1"))
+	return hex.EncodeToString(mac.Sum(nil))
+}
+
 func startWebServer(apiCfg *APIConfig, apiCfgPath string, cfg *Config, state *Progress, settings *ProjectSettings, skills []Skill, sessionsDir string, logger *LogBroadcaster, port string, progDir string, version string, authPwd string) {
+	setPersonaDir(progDir)
 	h := NewHandlers(apiCfg, apiCfgPath, logger, progDir, version, skills)
 
 	// 启动时自动恢复上次选中的项目
@@ -54,13 +80,13 @@ func startWebServer(apiCfg *APIConfig, apiCfgPath string, cfg *Config, state *Pr
 				http.Error(w, `{"error":"invalid"}`, http.StatusBadRequest)
 				return
 			}
-			if req.Password != authPwd {
+			if subtle.ConstantTimeCompare([]byte(req.Password), []byte(authPwd)) != 1 {
 				http.Error(w, `{"error":"wrong password"}`, http.StatusUnauthorized)
 				return
 			}
 			http.SetCookie(w, &http.Cookie{
 				Name:     "smts_auth",
-				Value:    authPwd,
+				Value:    authCookieValue(authPwd),
 				Path:     "/",
 				MaxAge:   86400 * 30,
 				HttpOnly: true,
@@ -217,14 +243,15 @@ async function login(){const p=document.getElementById('pwd').value;try{const r=
 
 	var hd http.Handler = mux
 	if authPwd != "" {
+		expectedToken := authCookieValue(authPwd)
 		hd = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			// 登录和SSE端点无需验证
-			if r.URL.Path == "/api/login" || r.URL.Path == "/api/events" {
+			// 仅登录端点无需验证（SSE 同样受 Cookie 保护，浏览器同源 EventSource 自动携带）
+			if r.URL.Path == "/api/login" {
 				mux.ServeHTTP(w, r)
 				return
 			}
 			cookie, err := r.Cookie("smts_auth")
-			if err != nil || cookie.Value != authPwd {
+			if err != nil || subtle.ConstantTimeCompare([]byte(cookie.Value), []byte(expectedToken)) != 1 {
 				if strings.HasPrefix(r.URL.Path, "/api/") {
 					w.Header().Set("Content-Type", "application/json")
 					w.WriteHeader(http.StatusUnauthorized)
@@ -358,11 +385,9 @@ func (h *Handlers) PostProject(w http.ResponseWriter, r *http.Request) {
 	name := strings.TrimSpace(req.Name)
 	lang := NormalizeLanguage(req.Language)
 
-	for _, c := range name {
-		if c == '/' || c == '\\' || c == ':' || c == '*' || c == '?' || c == '"' || c == '<' || c == '>' || c == '|' {
-			h.writeErrorReq(w, r, http.StatusBadRequest, "project_name_invalid_chars")
-			return
-		}
+	if !isValidProjectName(name) {
+		h.writeErrorReq(w, r, http.StatusBadRequest, "project_name_invalid_chars")
+		return
 	}
 
 	projectDir := filepath.Join(h.storysDir(), name)
@@ -428,8 +453,8 @@ func (h *Handlers) DeleteProject(w http.ResponseWriter, r *http.Request) {
 	}
 
 	name := r.PathValue("name")
-	if name == "" {
-		h.writeErrorReq(w, r, http.StatusBadRequest, "missing_project_name")
+	if !isValidProjectName(name) {
+		h.writeErrorReq(w, r, http.StatusBadRequest, "project_name_invalid_chars")
 		return
 	}
 

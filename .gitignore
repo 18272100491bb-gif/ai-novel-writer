@@ -30,3 +30,6 @@ storys/
 Thumbs.db
 .vscode/
 start.sh
+api.json
+sessions/
+persona.txt

@@ -681,7 +681,7 @@ reconcilable 为 false 时 extra_constraints 留空；suggested_actions 至少�
 请以JSON格式返回：
 {
   "new_memories": [
-    {"content": "记忆内容描述", "category": "分类", "position": 段落序号, "importance": 重要度(0-1.0)}
+    {"content": "记忆内容描述", "category": "分类", "position": 段落序号, "importance": 重要度(0-1.0), "entities": ["涉及的角色/地点/道具名（可空数组）"]}
   ],
   "updates": [
     {"id": 已有记忆ID, "action": "delete", "reason": "删除原因"}

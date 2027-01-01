@@ -187,15 +187,13 @@ class MemoryDB:
         emb = embed_text(memory)
         emb_blob = json.dumps(emb).encode() if emb else None
 
-        conn.execute(
+        cur = conn.execute(
             "INSERT INTO memories (content_hash, memory, node_type, chapter, entities, importance, category, embedding) "
             "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
             (content_hash, memory, node_type, chapter, json.dumps(entities, ensure_ascii=False),
              importance, category, emb_blob)
         )
-        conn.commit()
-        cur = conn.execute("SELECT last_insert_rowid()")
-        last_id = cur.fetchone()[0]
+        last_id = cur.lastrowid
 
         # 同步 FTS 索引
         try:
@@ -240,27 +238,36 @@ class MemoryDB:
 
     def _search_fts(self, query: str, top_k: int) -> list[dict]:
         conn = self._get_conn()
-        # 分词（FTS5 自动分词中文）
-        q_clean = " OR ".join(query.strip().split())
-        if not q_clean:
+        tokens = [t for t in query.strip().split() if t]
+        if not tokens:
             return []
-        rows = conn.execute(
-            "SELECT m.id, m.memory, m.node_type, m.chapter, m.entities, m.importance, m.category, "
-            "  rank "
-            "FROM memories_fts f JOIN memories m ON f.rowid = m.id "
-            "WHERE memories_fts MATCH ? "
-            "ORDER BY rank LIMIT ?",
-            (q_clean, top_k * 3)
-        ).fetchall()
+        # 将每个词用双引号转义，避免 FTS5 特殊字符（- " * : () 等）触发语法错误
+        escaped = ['"' + t.replace('"', '""') + '"' for t in tokens[:20]]
+        q_clean = " OR ".join(escaped)
+        rows = []
+        try:
+            rows = conn.execute(
+                "SELECT m.id, m.memory, m.node_type, m.chapter, m.entities, m.importance, m.category, "
+                "  rank "
+                "FROM memories_fts f JOIN memories m ON f.rowid = m.id "
+                "WHERE memories_fts MATCH ? "
+                "ORDER BY rank LIMIT ?",
+                (q_clean, top_k * 3)
+            ).fetchall()
+        except sqlite3.OperationalError:
+            rows = []
+
         results = []
+        seen_ids = set()
+        midpoint, steepness = get_bm25_params(query)
         for r in rows:
-            midpoint, steepness = get_bm25_params(query)
             raw = r["rank"]
             norm = normalize_bm25(abs(raw), midpoint, steepness) if raw else 0
             try:
                 ents = json.loads(r["entities"]) if isinstance(r["entities"], str) else (r["entities"] or [])
             except Exception:
                 ents = []
+            seen_ids.add(r["id"])
             results.append({
                 "id": r["id"],
                 "memory": r["memory"],
@@ -271,6 +278,40 @@ class MemoryDB:
                 "category": r["category"],
                 "score": norm,
             })
+
+        # SQLite 默认 FTS5 unicode61 不做中文分词；无空格中文查询若命中不足，回退到 LIKE 子串检索
+        if len(results) < top_k:
+            like_terms = []
+            for t in tokens[:10]:
+                esc = t.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+                like_terms.append(f"%{esc}%")
+            where = " OR ".join("(memory LIKE ? ESCAPE '\\' OR entities LIKE ? ESCAPE '\\')" for _ in like_terms)
+            params = []
+            for lt in like_terms:
+                params.extend([lt, lt])
+            params.append(top_k * 3)
+            like_rows = conn.execute(
+                f"SELECT id, memory, node_type, chapter, entities, importance, category "
+                f"FROM memories WHERE {where} ORDER BY chapter DESC LIMIT ?",
+                params
+            ).fetchall()
+            for r in like_rows:
+                if r["id"] in seen_ids:
+                    continue
+                try:
+                    ents = json.loads(r["entities"]) if isinstance(r["entities"], str) else (r["entities"] or [])
+                except Exception:
+                    ents = []
+                results.append({
+                    "id": r["id"],
+                    "memory": r["memory"],
+                    "node_type": r["node_type"],
+                    "chapter": r["chapter"],
+                    "entities": ents,
+                    "importance": r["importance"],
+                    "category": r["category"],
+                    "score": 0.4,
+                })
         return results
 
     # --- 语义搜索 ---
@@ -281,9 +322,10 @@ class MemoryDB:
             return []
 
         conn = self._get_conn()
+        # 全量扫描带向量记录，避免早期章节记忆被 LIMIT 200 截断丢失
         rows = conn.execute(
             "SELECT id, memory, node_type, chapter, entities, importance, category, embedding "
-            "FROM memories ORDER BY chapter DESC LIMIT 200"
+            "FROM memories WHERE embedding IS NOT NULL ORDER BY chapter DESC"
         ).fetchall()
 
         results = []
@@ -421,7 +463,7 @@ class MemoryDB:
             })
         return memories, total
 
-    def get_entity_graph(self) -> list[dict]:
+    def get_entity_graph(self) -> dict:
         rows = self._get_conn().execute("SELECT * FROM entity_graph ORDER BY mention_count DESC LIMIT 200").fetchall()
         result = {}
         for r in rows:
@@ -467,14 +509,19 @@ class MemoryDB:
                     pass
 
         # 检索这些实体相关的记忆
-        placeholders = ",".join("?" for _ in related_entities)
+        clean_entities = [e.strip() for e in related_entities if isinstance(e, str) and e.strip()]
+        if not clean_entities:
+            return []
+        params = [
+            f"%{e.replace(chr(92), chr(92)*2).replace('%', chr(92)+'%').replace('_', chr(92)+'_')}%"
+            for e in clean_entities
+        ]
+        where_clause = " OR ".join("entities LIKE ? ESCAPE '\\'" for _ in params)
         rows = conn.execute(
             f"SELECT id, memory, node_type, chapter, entities, importance, category "
-            f"FROM memories WHERE id IN ("
-            f"  SELECT id FROM memories WHERE "
-            f"  {' OR '.join('entities LIKE ?' for _ in related_entities)}"
-            f") ORDER BY chapter DESC LIMIT ?",
-            [f'%{e}%' for e in related_entities] + [top_k]
+            f"FROM memories WHERE {where_clause} "
+            f"ORDER BY chapter DESC LIMIT ?",
+            params + [top_k]
         ).fetchall()
 
         results = []
