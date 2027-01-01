@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -1106,10 +1107,10 @@ func syncMemoryAfterChapter(ctx context.Context, apiCfg *APIConfig, cfg *Config,
 		logger.InfoKey("log.memory_save_failed")
 	}
 
-	// 异步写入 Mem0（不阻塞写作流程）
+	// 异步写入 Mem0（使用独立 context，避免主任务结束/请求返回取消写入）
+	memoriesToSync := append([]memoryNewEntry(nil), newMemories...)
 	go func() {
-		count := len(newMemories)
-		if count == 0 {
+		if len(memoriesToSync) == 0 {
 			return
 		}
 		if !Mem0Health() {
@@ -1119,22 +1120,24 @@ func syncMemoryAfterChapter(ctx context.Context, apiCfg *APIConfig, cfg *Config,
 			})
 			return
 		}
+		memCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
 		written := 0
-		for _, nm := range newMemories {
+		for _, nm := range memoriesToSync {
 			imp := nm.Importance
 			if imp <= 0 {
 				imp = 0.5
 			}
-			if Mem0Add(ctx, progressPath, ch.Num, nm.Content, nm.Category, imp, nil) {
+			if Mem0Add(memCtx, progressPath, ch.Num, nm.Content, nm.Category, imp, nm.Entities) {
 				written++
 			}
 		}
 		if written > 0 {
 			logger.Emit("mem0_status", map[string]any{
-				"status":      "ok",
-				"msg":         "记忆已持久化",
-				"count":       written,
-				"chapter":     ch.Num,
+				"status":  "ok",
+				"msg":     "记忆已持久化",
+				"count":   written,
+				"chapter": ch.Num,
 			})
 		}
 	}()
@@ -1153,10 +1156,11 @@ func syncMemoryAfterChapter(ctx context.Context, apiCfg *APIConfig, cfg *Config,
 }
 
 type memoryNewEntry struct {
-	Content    string  `json:"content"`
-	Category   string  `json:"category"`
-	Position   int     `json:"position"`
-	Importance float64 `json:"importance"`
+	Content    string   `json:"content"`
+	Category   string   `json:"category"`
+	Position   int      `json:"position"`
+	Importance float64  `json:"importance"`
+	Entities   []string `json:"entities,omitempty"`
 }
 
 type memoryUpdateEntry struct {
@@ -1169,9 +1173,27 @@ type memoryUpdateResult struct {
 	Updates     []memoryUpdateEntry `json:"updates"`
 }
 
-// loadPersonaPrompt 读取 persona.txt 覆盖，否则用硬编码默认
+var (
+	personaDirMu sync.RWMutex
+	personaDir   string
+)
+
+// setPersonaDir 设置 persona.txt 所在目录（与 GetPersona/PutPersona 保持一致）。
+func setPersonaDir(dir string) {
+	personaDirMu.Lock()
+	personaDir = dir
+	personaDirMu.Unlock()
+}
+
+// loadPersonaPrompt 读取 progDir 下的 persona.txt 覆盖，否则用硬编码默认
 func loadPersonaPrompt(lang string) string {
+	personaDirMu.RLock()
+	dir := personaDir
+	personaDirMu.RUnlock()
 	personaPath := "persona.txt"
+	if dir != "" {
+		personaPath = filepath.Join(dir, "persona.txt")
+	}
 	if data, err := os.ReadFile(personaPath); err == nil && len(data) > 0 {
 		return string(data)
 	}

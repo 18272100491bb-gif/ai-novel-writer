@@ -109,7 +109,7 @@ source .venv/bin/activate
 pip install fastembed
 
 # 启动侧车
-python3 mem0/mem0_server.py --dir ./data
+python3 mem0/mem0_server.py --data-dir ./data
 ```
 
 侧车默认监听 `127.0.0.1:49152`，仅本地访问。

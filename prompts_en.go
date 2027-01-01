@@ -680,7 +680,7 @@ Extraction rules:
 Return JSON:
 {
   "new_memories": [
-    {"content": "memory description", "category": "category", "position": paragraph_number, "importance": importance_score(0-1.0)}
+    {"content": "memory description", "category": "category", "position": paragraph_number, "importance": importance_score(0-1.0), "entities": ["involved character/location/item names (optional)"]}
   ],
   "updates": [
     {"id": existing_memory_id, "action": "delete", "reason": "reason for deletion"}

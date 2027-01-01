@@ -303,7 +303,7 @@ func buildColdMemoryBlock(state *Progress, idx int) string {
 		exclude = append(exclude, state.Chapters[idx].Num)
 	}
 
-		result := Mem0Search(state.ProjectDir, query, 15, exclude, mem0EntityWeights, currentChNum)
+		result := Mem0Search(state.ProjectDir, query, 15, exclude, getMem0EntityWeights(), currentChNum)
 	if result == "" {
 		return ""
 	}

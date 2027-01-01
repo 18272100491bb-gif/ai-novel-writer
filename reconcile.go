@@ -100,7 +100,7 @@ func ReconcileSettingsAction(ctx context.Context, apiCfg *APIConfig, cfg *Config
 
 	runOutlinePostProcessChecks(ctx, apiCfg, cfg, state, settings, progressPath, logger)
 
-	logger.SuccessKey("log.reconcile_done_explain" + result.Explanation)
+	logger.SuccessKey("log.reconcile_done_explain", result.Explanation)
 
 	changedFields := []string{}
 	for _, c := range conflicts {
