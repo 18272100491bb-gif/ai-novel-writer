@@ -3218,3 +3218,41 @@ func (h *Handlers) PutPersona(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(map[string]bool{"saved": true})
 }
+
+// GetStyleSample 返回当前黄金样章（style_sample.txt）
+func (h *Handlers) GetStyleSample(w http.ResponseWriter, r *http.Request) {
+	samplePath := filepath.Join(h.progDir, "style_sample.txt")
+	content := ""
+	if data, err := os.ReadFile(samplePath); err == nil {
+		content = string(data)
+	}
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(map[string]string{
+		"style_sample": content,
+	})
+}
+
+// PutStyleSample 更新或清空黄金样章（style_sample.txt）
+func (h *Handlers) PutStyleSample(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		StyleSample string `json:"style_sample"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		h.writeError(w, http.StatusBadRequest, "invalid json")
+		return
+	}
+	samplePath := filepath.Join(h.progDir, "style_sample.txt")
+	if strings.TrimSpace(req.StyleSample) == "" {
+		_ = os.Remove(samplePath)
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(map[string]bool{"saved": true})
+		return
+	}
+	os.MkdirAll(filepath.Dir(samplePath), 0755)
+	if err := os.WriteFile(samplePath, []byte(req.StyleSample), 0644); err != nil {
+		h.writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(map[string]bool{"saved": true})
+}

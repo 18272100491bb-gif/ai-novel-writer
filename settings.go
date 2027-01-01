@@ -16,8 +16,11 @@ type Character struct {
 	Personality string `json:"personality,omitempty"`
 	Background  string `json:"background,omitempty"`
 	Motivation  string `json:"motivation,omitempty"`
-	Abilities   string `json:"abilities,omitempty"`
-	Notes       string `json:"notes,omitempty"`
+	Abilities       string `json:"abilities,omitempty"`
+	VoiceSample     string `json:"voice_sample,omitempty"`
+	SpeechForbidden string `json:"speech_forbidden,omitempty"`
+	InfoGap         string `json:"info_gap,omitempty"`
+	Notes           string `json:"notes,omitempty"`
 }
 
 type WorldviewEntry struct {
@@ -170,6 +173,15 @@ func buildCharacterContext(settings *ProjectSettings, chapterOutline string) str
 		}
 		if c.Abilities != "" {
 			sb.WriteString(fmt.Sprintf("  能力: %s\n", c.Abilities))
+		}
+		if c.VoiceSample != "" {
+			sb.WriteString(fmt.Sprintf("  台词声纹示例: %s\n", c.VoiceSample))
+		}
+		if c.SpeechForbidden != "" {
+			sb.WriteString(fmt.Sprintf("  禁忌口吻: %s\n", c.SpeechForbidden))
+		}
+		if c.InfoGap != "" {
+			sb.WriteString(fmt.Sprintf("  当前信息差/关系张力: %s\n", c.InfoGap))
 		}
 		if c.Notes != "" {
 			sb.WriteString(fmt.Sprintf("  备注: %s\n", c.Notes))
